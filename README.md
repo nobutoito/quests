@@ -1,2 +1,3 @@
-# quests
-Task Quest: gamified to-do list web app
+# Task Quest
+
+Single-file gamified task list: Eisenhower prioritisation, XP, skills, levels, trophies and a loot shop. Data stays in the browser (localStorage).
