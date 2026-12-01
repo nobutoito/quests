@@ -143,6 +143,24 @@ nav a.on{color:var(--acc2);font-weight:700}nav a.on span{filter:none;opacity:1}
 .empty{text-align:center;padding:26px 12px;color:var(--mut)}
 .empty div{font-size:46px;margin-bottom:6px}
 svg text{fill:var(--mut);font-size:10px}
+/* subtasks */
+.sp{display:flex;align-items:center;gap:8px;margin-top:6px}
+.sp .bar{flex:1;height:7px}
+.sp .bar i{background:linear-gradient(90deg,var(--ok),#94d82d)}
+.sp .cnt{font-size:11.5px;font-weight:700;color:var(--mut);white-space:nowrap}
+.sp .tg{border:0;background:var(--soft);color:var(--acc2);border-radius:999px;font-size:11.5px;font-weight:700;padding:2px 8px;cursor:pointer;white-space:nowrap}
+.subs{margin-top:6px;border-top:1px dashed var(--line);padding-top:4px}
+.sub{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:14px;cursor:pointer}
+.sub .sc{flex:none;width:20px;height:20px;border-radius:6px;border:2px solid var(--line);display:grid;place-items:center;font-size:12px;color:#fff;background:none;padding:0}
+.sub.on .sc{background:var(--ok);border-color:var(--ok)}
+.sub.on span{text-decoration:line-through;color:var(--mut)}
+.sub span{flex:1;min-width:0;overflow-wrap:anywhere}
+.ring{position:absolute;inset:-5px;pointer-events:none}
+.chk{position:relative}
+.sed{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line)}
+.sed:first-child{border-top:0}
+.sed input.t{padding:7px 10px}
+.sed .x{font-size:18px;padding:2px 6px}
 @media (max-width:600px) and (min-aspect-ratio:5/8){#app{padding-right:max(78px,env(safe-area-inset-right))}}
 </style>
 </head>
@@ -154,7 +172,7 @@ svg text{fill:var(--mut);font-size:10px}
 <script>
 if(navigator.standalone||matchMedia('(display-mode: standalone)').matches)document.documentElement.classList.add('standalone');
 /* auto-update: home-screen apps keep a cached copy; compare with the live version.json and reload with a cache-busting URL */
-const BUILD='7551e659f6';
+const BUILD='be06ab9c99';
 async function checkUpdate(manual){
   if(!/^https?:/.test(location.protocol)){if(manual)toast('Updates only work on the hosted app');return}
   try{
@@ -306,6 +324,7 @@ function complete(id,el){const t=S.tasks.find(x=>x.id===id);if(!t||t.done)return
   if(top&&top.id===t.id&&active().length>1){m*=1.25;t.frog=1;parts.push('ate the frog 🐸 ×1.25')}else delete t.frog;
   const sb=Math.min(.5,.05*(st.today?st.n:st.n+1)-.05);if(sb>0){m*=1+sb;parts.push(`streak +${Math.round(sb*100)}%`)}
   if(Math.random()<.1){m*=2;t.crit=1;parts.push('CRITICAL ×2 💥')}else delete t.crit;
+  if(t.subs&&t.subs.length){const P=subProg(t);parts.push(`${P.tot} step${P.tot>1?'s':''}`);t.autoSubs=[];for(const s of t.subs)if(!s.done){s.done=true;s.doneAt=Date.now();t.autoSubs.push(s.id)}if(!t.autoSubs.length)delete t.autoSubs}
   t.xp=Math.round(base*m);t.done=true;t.doneAt=Date.now();t.skillAt=skillOf(t);t.parts=parts;
   if(hadQ1&&!active().some(x=>quad(x)===1))S.flags.clear=1;
   save();
@@ -323,7 +342,11 @@ function complete(id,el){const t=S.tasks.find(x=>x.id===id);if(!t||t.done)return
   const today=xpByDay()[dk()]||0;if(today>=S.settings.goal&&today-t.xp<S.settings.goal)ups.push(['🎯','Daily goal smashed!',`${today} / ${S.settings.goal} XP today`]);
   confetti(ups.length?90:(t.crit||isBoss(t)?60:24));
   if(ups.length)setTimeout(()=>showUps(ups),500)}
-function uncomplete(id){const t=S.tasks.find(x=>x.id===id);if(!t)return;t.done=false;for(const k of['doneAt','xp','skillAt','parts','frog','crit'])delete t[k];save();route();toast('Quest restored')}
+function uncomplete(id){const t=S.tasks.find(x=>x.id===id);if(!t)return;t.done=false;
+  // put the steps back how they were: steps ticked automatically by completing go back to unticked; if every step had been ticked by hand, reopen the last one so the quest isn't sitting at 100%
+  if(t.subs&&t.subs.length){if(t.autoSubs)for(const s of t.subs){if(t.autoSubs.includes(s.id)){s.done=false;delete s.doneAt}}
+    else{const last=t.subs.filter(s=>s.done).sort((a,b)=>(b.doneAt||0)-(a.doneAt||0))[0];if(last){last.done=false;delete last.doneAt}}}
+  for(const k of['doneAt','xp','skillAt','parts','frog','crit','autoSubs'])delete t[k];save();route();toast('Quest restored')}
 function showUps(ups){if(!ups.length)return;const[e,h,d]=ups[0];
   $('#fx').innerHTML=`<div class="modal-bg" onclick="this.remove();showUps(window.__ups)"><div class="modal"><div class="em">${e}</div><h2>${/^Achievement/.test(h)?'Unlocked!':/^Reward/.test(h)?'Loot!':/^Daily/.test(h)?'Bullseye!':'LEVEL UP!'}</h2><div class="b">${esc(h)}</div><div class="mut sm" style="margin:4px 0 16px">${esc(d)}</div><button class="btn w">Nice!</button></div></div>`;
   window.__ups=ups.slice(1)}
@@ -331,14 +354,32 @@ function floatXP(txt,x,y,crit){const e=document.createElement('div');e.className
 function confetti(n){if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;const C=['#7048e8','#e64980','#f59f00','#40c057','#339af0','#fcc419'];
   for(let i=0;i<n;i++){const e=document.createElement('i');e.className='conf';e.style.left=Math.random()*100+'vw';e.style.background=C[i%C.length];e.style.animationDuration=(1.4+Math.random()*1.6)+'s';e.style.animationDelay=Math.random()*.3+'s';e.style.borderRadius=Math.random()<.5?'50%':'2px';document.body.appendChild(e);setTimeout(()=>e.remove(),3400)}}
 
+/* ---------- subtasks (optional steps inside a quest) ---------- */
+// t.subs = [{id,title,done,doneAt}] — progress only; XP is still paid once when the whole quest is completed.
+const OPEN=new Set();
+const subProg=t=>{const L=t.subs||[],n=L.filter(s=>s.done).length;return{n,tot:L.length,p:L.length?n/L.length:0}};
+function ringSvg(p){const R=17,C=2*Math.PI*R;return`<svg class="ring" viewBox="0 0 40 40"><circle cx="20" cy="20" r="${R}" fill="none" stroke="var(--ok)" stroke-width="3" stroke-linecap="round" stroke-dasharray="${C*p} ${C}" transform="rotate(-90 20 20)"/></svg>`}
+function toggleSubs(id){OPEN.has(id)?OPEN.delete(id):OPEN.add(id);window.__qkeep=1;route()}
+function tickSub(tid,sid,el){const t=S.tasks.find(x=>x.id===tid),s=t&&(t.subs||[]).find(x=>x.id===sid);if(!s)return;
+  if(t.done&&s.done){uncomplete(tid);return}
+  s.done=!s.done;if(s.done)s.doneAt=Date.now();else delete s.doneAt;save();
+  const P=subProg(t);if(navigator.vibrate&&s.done)navigator.vibrate(12);
+  if(s.done&&P.n===P.tot&&!t.done){OPEN.delete(tid);const row=el&&el.closest('.task');complete(tid,row?row.querySelector('.chk'):el);return}
+  window.__qkeep=1;route();
+  if(s.done){const r=el?el.getBoundingClientRect():{left:innerWidth/2,top:innerHeight/2};floatXP(`${P.n}/${P.tot} ✓`,r.left,r.top);toast(`Step done · ${Math.round(P.p*100)}% of “${esc(t.title.length>28?t.title.slice(0,27)+'…':t.title)}”`)}}
+function subsBlock(t,opt){const P=subProg(t);if(!P.tot)return'';const open=OPEN.has(t.id)||opt.subsOpen;
+  return`<div class="sp"><div class="bar"><i style="width:${P.p*100}%"></i></div><span class="cnt">${P.n}/${P.tot} steps</span><button class="tg" onclick="event.stopPropagation();toggleSubs('${t.id}')" aria-expanded="${open}">${open?'Hide ▴':'Steps ▾'}</button></div>
+   ${open?`<div class="subs">${t.subs.map(s=>`<div class="sub ${s.done?'on':''}" onclick="event.stopPropagation();tickSub('${t.id}','${s.id}',this)"><button class="sc" aria-label="Toggle step">${s.done?'✓':''}</button><span>${esc(s.title)}</span></div>`).join('')}</div>`:''}`}
+
 /* ---------- task rows ---------- */
-function taskRow(t,opt={}){const r=rar(t),d=dueIn(t),sk=SKM[t.done?(t.skillAt||skillOf(t)):skillOf(t)],p=t.project||'General';
+function taskRow(t,opt={}){const r=rar(t),d=dueIn(t),sk=SKM[t.done?(t.skillAt||skillOf(t)):skillOf(t)],p=t.project||'General',P=subProg(t);
   const due=t.due&&!t.done?`<span class="tag ${d<=1?'due':''}">${d<0?'overdue '+(-d)+'d':'due '+niceDay(t.due)}</span>`:'';
   return`<div class="task ${t.done?'done':''} ${opt.frog?'frog':''}" style="--rc:${r[1]}">
    ${opt.medal?`<div class="medal">${opt.medal}</div>`:''}
-   <button class="chk ${t.done?'on':''}" aria-label="Complete" onclick="event.stopPropagation();${t.done?`uncomplete('${t.id}')`:`complete('${t.id}',this)`}">${t.done?'✓':''}</button>
+   <button class="chk ${t.done?'on':''}" aria-label="Complete" onclick="event.stopPropagation();${t.done?`uncomplete('${t.id}')`:`complete('${t.id}',this)`}">${t.done?'✓':P.n?`<span class="xs b" style="color:var(--ok)">${Math.round(P.p*100)}</span>`:''}${!t.done&&P.n?ringSvg(P.p):''}</button>
    <div class="n" onclick="editTask('${t.id}')"><b>${isBoss(t)&&!t.done?'👹 ':''}${esc(t.title)}</b>
     <div class="meta"><span class="pj" style="--pc:${pcol(p)}">${esc(p)}</span><span>${sk.icon} ${sk.name}</span><span>⏱ ${DM[t.dur][1]}</span>${t.imp?'<span class="tag imp">★ important</span>':''}${due}</div>
+    ${subsBlock(t,opt)}
     ${opt.why?`<div class="why">${why(t)}${opt.frog?' · 🐸 eat the frog: +25% XP':''}</div>`:''}
     ${t.done&&opt.when?`<div class="why">${new Date(t.doneAt).toLocaleString('en-AU',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})}${t.parts?' · '+esc(t.parts.join(', ')):''}</div>`:''}</div>
    <div class="xpv">${t.done?'+'+t.xp:potXP(t)}<small>${t.done?'XP':r[0]}</small></div></div>`}
@@ -386,7 +427,7 @@ function renderQuests(){const projs=[...new Set([...S.projects,...S.tasks.map(t=
     if(!R.length)body+=`<div class="card empty"><div>📜</div>No quests here yet.</div>`;
     let last=0;for(const t of R){const q=quad(t);if(q!==last&&!QQ){body+=`<div class="sec" style="color:${QUADS[q].c}">${QUADS[q].e} ${QUADS[q].n}<span class="mut">${QUADS[q].d}</span></div>`;last=q}body+=taskRow(t)}}
   else if(QV==='matrix'){const A=ranked().filter(filt),cell=q=>{const L=A.filter(t=>quad(t)===q);return`<div class="q" style="--qc:${QUADS[q].c}"><h3><span>${QUADS[q].e} ${QUADS[q].n}</span><span class="mut">${L.length}</span></h3><div class="d">${QUADS[q].d}</div>
-     ${L.slice(0,8).map(t=>`<div class="it" onclick="editTask('${t.id}')"><span>${esc(t.title)}</span><b class="mut xs">${DM[t.dur][1].replace(/ (min|hours?|days?|weeks?)/,m=>m[1])}</b></div>`).join('')}${L.length>8?`<div class="mut xs" style="padding-top:4px">+${L.length-8} more</div>`:''}</div>`};
+     ${L.slice(0,8).map(t=>`<div class="it" onclick="editTask('${t.id}')"><span>${esc(t.title)}</span>${(t.subs||[]).length?`<b class="xs" style="color:var(--ok)">${subProg(t).n}/${t.subs.length}</b>`:''}<b class="mut xs">${DM[t.dur][1].replace(/ (min|hours?|days?|weeks?)/,m=>m[1])}</b></div>`).join('')}${L.length>8?`<div class="mut xs" style="padding-top:4px">+${L.length-8} more</div>`:''}</div>`};
     body=`<div class="mxl"><span>⬅ Urgent / quick</span><span>Big / can wait ➡</span></div><div class="mx">${cell(1)}${cell(2)}${cell(3)}${cell(4)}</div>
     <div class="mut sm" style="margin-top:10px">Rows: <b>important</b> (top) vs not (bottom). A quest counts as urgent if it takes 2 hours or less, or is due within 2 days. Tap a quest to edit.</div>`}
   else{const D=doneTasks().filter(filt).sort((a,b)=>b.doneAt-a.doneAt);body=D.length?D.slice(0,150).map(t=>taskRow(t,{when:1})).join(''):`<div class="card empty"><div>🏁</div>Completed quests will appear here.</div>`}
@@ -396,7 +437,7 @@ function renderQuests(){const projs=[...new Set([...S.projects,...S.tasks.map(t=
 /* ---------- add / edit ---------- */
 let F=null,SH=null;
 function editTask(id,title){const t=id&&S.tasks.find(x=>x.id===id);
-  F=t?{...t}:{id:null,title:(title||'').trim(),project:QP||S.lastProject||'',imp:false,dur:'30m',skill:null,due:'',notes:''};
+  F=t?{...t,subs:(t.subs||[]).map(s=>({...s}))}:{id:null,title:(title||'').trim(),project:QP||S.lastProject||'',imp:false,dur:'30m',skill:null,due:'',notes:'',subs:[]};
   if(!t&&$('#qa'))$('#qa').value='';closeSheet();SH='task';renderTaskSheet();setTimeout(()=>{const e=$('#ft');if(e&&!F.title&&!id)e.focus()},60)}
 function renderTaskSheet(){const projs=[...new Set([...S.projects,...S.tasks.map(t=>t.project).filter(Boolean)])],g=SKM[guessSkill(F.title)],sk=F.skill||g.id,t={...F,skill:sk};
   const base=BASEXP[F.dur],x=potXP(t),r=rar(t),Lsk=lvl(skillXP()[sk]||0);
@@ -411,18 +452,31 @@ function renderTaskSheet(){const projs=[...new Set([...S.projects,...S.tasks.map
   <label class="f">Due date (optional)</label><div class="chips" style="align-items:center">
    ${[['Today',0],['Tomorrow',1],['In a week',7]].map(([l,n])=>`<button class="chip ${F.due===addDays(dk(),n)?'on':''}" onclick="F.due='${addDays(dk(),n)}';renderTaskSheet()">${l}</button>`).join('')}
    <input type="date" class="t" style="width:auto;padding:6px 10px" value="${F.due||''}" onchange="F.due=this.value;renderTaskSheet()">${F.due?`<button class="lnk" onclick="F.due='';renderTaskSheet()">Clear</button>`:''}</div>
+  <label class="f">Steps (optional) <span style="font-weight:400">— break a big quest into smaller steps to track progress</span></label>
+  <div id="subed">${subEdHtml()}</div>
   <label class="f">Notes</label><textarea class="t" rows="2" oninput="F.notes=this.value" placeholder="Links, details…">${esc(F.notes||'')}</textarea>
   <div class="preview" id="prev">${prevHtml()}</div>
   <button class="btn w" style="margin-top:14px" onclick="saveTask()">${F.id?'Save changes':'Add quest ⚔️'}</button>
   ${F.id?`<div style="display:flex;gap:8px;margin-top:8px">${F.done?'':`<button class="btn g" style="flex:1" onclick="const i=F.id;closeSheet();complete(i)">✓ Complete</button>`}<button class="btn d" style="flex:1" onclick="delTask()">Delete</button></div>`:''}
   </div>`)}
+function subEdHtml(){const L=F.subs||[],n=L.filter(s=>s.done).length;
+  return`${L.length?`<div class="sp" style="margin:0 0 6px"><div class="bar"><i style="width:${n/L.length*100}%"></i></div><span class="cnt">${n}/${L.length} done</span></div>`:''}
+   <div>${L.map((s,i)=>`<div class="sed"><button class="sub ${s.done?'on':''}" style="border:0;background:none;padding:0" onclick="F.subs[${i}].done=!F.subs[${i}].done;if(F.subs[${i}].done)F.subs[${i}].doneAt=Date.now();redrawSubs()" aria-label="Toggle step"><span class="sc">${s.done?'✓':''}</span></button>
+     <input class="t" value="${esc(s.title)}" oninput="F.subs[${i}].title=this.value" aria-label="Step ${i+1}">
+     <button class="x" onclick="subMove(${i},-1)" ${i?'':'disabled style="opacity:.25"'} aria-label="Move up">↑</button><button class="x" onclick="F.subs.splice(${i},1);redrawSubs()" aria-label="Remove step">✕</button></div>`).join('')}</div>
+   <div class="quick" style="margin-top:6px"><input class="t" id="fsub" placeholder="${L.length?'Add another step…':'e.g. Research options'}" enterkeyhint="done" onkeydown="if(event.key==='Enter'){event.preventDefault();addSub()}"><button class="btn g sm" onclick="addSub()">＋ Step</button></div>`}
+function redrawSubs(){const e=$('#subed');if(e)e.innerHTML=subEdHtml()}
+function addSub(){const i=$('#fsub'),v=(i.value||'').trim();if(!v){i.focus();return}(F.subs??=[]).push({id:uid(),title:v,done:false});redrawSubs();const n=$('#fsub');if(n)n.focus()}
+function subMove(i,d){const L=F.subs,j=i+d;if(j<0||j>=L.length)return;[L[i],L[j]]=[L[j],L[i]];redrawSubs()}
 function skChips(){const g=SKM[guessSkill(F.title)];return`<button class="chip ${!F.skill?'on':''}" onclick="F.skill=null;renderTaskSheet()">Auto: ${g.icon} ${g.name}</button>`+SKILLS.map(s=>`<button class="chip ${F.skill===s.id?'on':''}" onclick="F.skill='${s.id}';renderTaskSheet()">${s.icon} ${s.name}</button>`).join('')}
 function prevHtml(){const sk=F.skill||guessSkill(F.title),t={...F,skill:sk},r=rar(t),q=quad(t);
   return`<div class="big">+${potXP(t)}</div><div style="flex:1"><div class="b">XP · <span style="color:${r[1]}">${r[0]}${isBoss(t)?' boss 👹':''}</span></div><div class="mut sm">${SKM[sk].icon} ${SKM[sk].name}${F.project?' + '+esc(F.project):''} · lands in ${QUADS[q].e} ${QUADS[q].n}</div></div>`}
 function updPrev(){const p=$('#prev');if(p)p.innerHTML=prevHtml();if(!F.skill){const c=$('#skc');if(c)c.innerHTML=skChips()}}
 function saveTask(){const title=(F.title||'').trim();if(!title){toast('Give the quest a name');return}
   const p=(F.project||'').trim();if(p&&!S.projects.includes(p))S.projects.push(p);if(p)S.lastProject=p;
-  const data={title,project:p,imp:!!F.imp,dur:F.dur,skill:F.skill||null,due:F.due||'',notes:F.notes||''};
+  const pend=$('#fsub')&&$('#fsub').value.trim();if(pend)(F.subs??=[]).push({id:uid(),title:pend,done:false});
+  const subs=(F.subs||[]).map(s=>({...s,title:(s.title||'').trim()})).filter(s=>s.title);
+  const data={title,project:p,imp:!!F.imp,dur:F.dur,skill:F.skill||null,due:F.due||'',notes:F.notes||'',subs};
   if(F.id){Object.assign(S.tasks.find(x=>x.id===F.id),data);toast('Quest updated')}
   else{S.tasks.push({id:uid(),created:Date.now(),done:false,...data});const q=quad(data);toast(`Quest added → ${QUADS[q].e} ${QUADS[q].n}`)}
   save();closeSheet();route()}
