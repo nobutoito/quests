@@ -162,9 +162,8 @@ svg text{fill:var(--mut);font-size:10px}
 .sed input.t{padding:7px 10px}
 .sed .x{font-size:18px;padding:2px 6px}
 @media (max-width:600px) and (min-aspect-ratio:5/8){#app{padding-right:max(78px,env(safe-area-inset-right))}
- /* pop-up sheets: keep the top (title + ✕) below the status indicators and clear of the top-right corner */
- body .sheet{max-height:calc(100dvh - env(safe-area-inset-top) - 56px)}
- body .sh-head{padding-right:44px}}
+ /* pop-up sheets: keep the top below the status indicators, and keep the same right-hand strip clear as the main page so the ✕ and text boxes sit fully left of the indicator pill */
+ body .sheet{max-height:calc(100dvh - env(safe-area-inset-top) - 56px);padding-right:max(78px,env(safe-area-inset-right))}}
 /* pop-up sheets never run up under the status bar on any phone */
 .sheet{max-height:min(92dvh,calc(100dvh - env(safe-area-inset-top) - 16px))}
 .sh-head .x{min-width:40px;min-height:40px}
@@ -184,7 +183,7 @@ svg text{fill:var(--mut);font-size:10px}
 <script>
 if(navigator.standalone||matchMedia('(display-mode: standalone)').matches)document.documentElement.classList.add('standalone');
 /* auto-update: home-screen apps keep a cached copy; compare with the live version.json and reload with a cache-busting URL */
-const BUILD='828f16b3ad';
+const BUILD='45e14de292';
 async function checkUpdate(manual){
   if(!/^https?:/.test(location.protocol)){if(manual)toast('Updates only work on the hosted app');return}
   try{
