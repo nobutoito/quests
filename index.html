@@ -172,7 +172,7 @@ svg text{fill:var(--mut);font-size:10px}
 <script>
 if(navigator.standalone||matchMedia('(display-mode: standalone)').matches)document.documentElement.classList.add('standalone');
 /* auto-update: home-screen apps keep a cached copy; compare with the live version.json and reload with a cache-busting URL */
-const BUILD='be06ab9c99';
+const BUILD='20bd8ebd1f';
 async function checkUpdate(manual){
   if(!/^https?:/.test(location.protocol)){if(manual)toast('Updates only work on the hosted app');return}
   try{
@@ -182,7 +182,7 @@ async function checkUpdate(manual){
     else if(manual)toast('You have the latest version ✓');
   }catch(e){}
 }
-checkUpdate();document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){checkUpdate();route()}});
+checkUpdate();document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){checkUpdate();route();sync()}});
 window.__e=[];window.addEventListener('error',e=>window.__e.push(e.message));
 
 /* ---------- state ---------- */
@@ -199,7 +199,92 @@ S.rewards??=[
   {id:'r5',icon:'🐕',name:'Long walk with the dog',cost:300},
   {id:'r6',icon:'🍣',name:'Takeaway dinner',cost:800},
   {id:'r7',icon:'🛍️',name:'Small purchase',cost:1500}];
-function save(){localStorage.setItem(KEY,JSON.stringify(S))}
+function save(){stamp();localStorage.setItem(KEY,JSON.stringify(S));schedulePush()}
+
+/* ---------- sync: GitHub private repo (contents API) ----------
+   Every task/reward/claim carries u (last-modified ms), deletions leave tombstones in S.del,
+   so two devices can be merged item by item (newest edit wins). The token lives in a separate
+   per-device key and is never exported or uploaded. */
+S.del??={};S.pu??={};for(const c of S.claims)c.id??=uid();
+const SKEY='quest-sync-v1',SYNCED=['tasks','rewards','claims'];
+let SY;try{SY=JSON.parse(localStorage.getItem(SKEY))}catch(e){}SY=SY||{};
+const saveSY=()=>localStorage.setItem(SKEY,JSON.stringify(SY));
+const noU=x=>JSON.stringify({...x,u:0});
+function snapOf(){const m={};for(const c of SYNCED){m[c]={};for(const x of S[c])m[c][x.id]=noU(x)}m.projects=new Set(S.projects);m.settings=noU(S.settings);return m}
+let SNAP=snapOf();
+function stamp(){const now=Date.now();
+  for(const c of SYNCED){const seen=new Set();for(const x of S[c]){seen.add(x.id);if(SNAP[c][x.id]!==noU(x))x.u=now}
+    for(const id in SNAP[c])if(!seen.has(id))S.del[c+':'+id]=now}
+  for(const p of S.projects)if(!SNAP.projects.has(p))S.pu[p]=now;
+  for(const p of SNAP.projects)if(!S.projects.includes(p))S.del['p:'+p]=now;
+  if(SNAP.settings!==noU(S.settings))S.settings.u=now;
+  SNAP=snapOf()}
+function mergeState(L,R){const M={...R,...L},del={...(R.del||{})};
+  for(const[k,v]of Object.entries(L.del||{}))del[k]=Math.max(del[k]||0,v);M.del=del;
+  for(const c of SYNCED){const by=new Map();for(const x of R[c]||[])by.set(x.id,x);
+    for(const x of L[c]||[]){const o=by.get(x.id);if(!o||(x.u||0)>=(o.u||0))by.set(x.id,x)}
+    M[c]=[...by.values()].filter(x=>!(del[c+':'+x.id]>=(x.u||0)))}
+  M.claims.sort((a,b)=>a.at-b.at);M.rewards.sort((a,b)=>a.cost-b.cost);
+  M.pu={...(R.pu||{})};for(const[k,v]of Object.entries(L.pu||{}))M.pu[k]=Math.max(M.pu[k]||0,v);
+  M.projects=[...new Set([...(L.projects||[]),...(R.projects||[])])].filter(p=>(M.pu[p]||0)>=(del['p:'+p]||0));
+  M.settings=((L.settings||{}).u||0)>=((R.settings||{}).u||0)?L.settings:R.settings;
+  M.ach={...(R.ach||{})};for(const[k,v]of Object.entries(L.ach||{}))M.ach[k]=Math.min(M.ach[k]||v,v);
+  M.flags={...(R.flags||{}),...(L.flags||{})};M.lastProject=L.lastProject;
+  return M}
+const canon=o=>JSON.stringify(o,(k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.keys(v).sort().reduce((a,k)=>(a[k]=v[k],a),{}):v);
+const forUpload=o=>{const x={...o};delete x.lastProject;return x};
+const b64e=s=>{const b=new TextEncoder().encode(s);let r='';for(let i=0;i<b.length;i+=0x8000)r+=String.fromCharCode.apply(null,b.subarray(i,i+0x8000));return btoa(r)};
+const b64d=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g,'')),c=>c.charCodeAt(0)));
+async function gh(method,path,body){const r=await fetch('https://api.github.com/repos/'+SY.repo+path,{method,cache:'no-store',
+    headers:{Authorization:'Bearer '+SY.token,Accept:'application/vnd.github+json',...(body?{'Content-Type':'application/json'}:{})},body:body&&JSON.stringify(body)});
+  let j=null;try{j=await r.json()}catch(e){}return{st:r.status,j}}
+const fileP=()=>'/contents/'+(SY.path||'data.json');
+let syncing=false,again=false,pushT=null,SST='';
+function schedulePush(){if(!SY.token)return;clearTimeout(pushT);pushT=setTimeout(sync,2500);setSync('pending')}
+function setSync(st){SST=st??(SY.err?'error':'ok');const e=$('#syncb');if(e)e.innerHTML=syncIcon();const c=$('#synccard');if(c)c.innerHTML=syncCard()}
+const syncIcon=()=>({pending:'🔄',busy:'🔄',error:'⚠️'}[SST]||'☁️');
+async function sync(){if(!SY.token)return;if(syncing){again=true;return}
+  syncing=true;clearTimeout(pushT);setSync('busy');const before=canon(S);
+  try{let done=false;
+    for(let i=0;i<4&&!done;i++){
+      const g=await gh('GET',fileP()+'?t='+Date.now());let remote=null,sha=null;
+      if(g.st===200){sha=g.j.sha;remote=JSON.parse(b64d(g.j.content))}
+      else if(g.st===401)throw new Error('Token rejected (expired or revoked?)');
+      else if(g.st!==404)throw new Error('GitHub '+g.st+' '+(g.j?.message||''));
+      stamp();const merged=remote?mergeState(S,remote):S;
+      S=merged;SNAP=snapOf();localStorage.setItem(KEY,JSON.stringify(S));
+      if(remote&&canon(forUpload(merged))===canon(forUpload(remote))){done=true;break}
+      const p=await gh('PUT',fileP(),{message:'Sync from '+(/iPhone|iPad|Android/.test(navigator.userAgent)?'phone':'computer')+' '+new Date().toISOString().slice(0,16),content:b64e(JSON.stringify(forUpload(merged))),...(sha?{sha}:{})});
+      if(p.st===200||p.st===201)done=true;
+      else if(p.st===401||p.st===403)throw new Error('Token can’t write to '+SY.repo+' (needs Contents: read & write)');
+      else if(p.st!==409&&p.st!==422)throw new Error('GitHub '+p.st+' '+(p.j?.message||''))}   /* 409/422 = someone else saved first: re-read and merge again */
+    if(!done)throw new Error('Could not save after several tries');
+    SY.last=Date.now();SY.err=''}
+  catch(e){SY.err=e.message==='Failed to fetch'?'Offline or GitHub blocked on this network':e.message}
+  saveSY();syncing=false;
+  if(canon(S)!==before){checkAch();const a=document.activeElement;if(!(a&&a.closest&&a.closest('#app')&&/INPUT|TEXTAREA/.test(a.tagName)))route()}
+  setSync();if(again){again=false;sync()}}
+function ago(t){const s=(Date.now()-t)/1000;return s<60?'just now':s<3600?Math.round(s/60)+' min ago':s<86400?Math.round(s/3600)+' h ago':new Date(t).toLocaleDateString('en-AU',{day:'numeric',month:'short'})}
+function syncCard(){if(!SY.token)return`<h2>☁️ Sync across devices</h2><div class="mut sm">Store your quests in your private GitHub repo <b>nobutoito/quests-data</b> so your phone and laptop share them. Paste a fine-grained token with <b>Contents: Read and write</b> on that repo only.</div>
+   <label class="f">GitHub token</label><input class="t" id="tok" type="password" autocomplete="off" placeholder="github_pat_…">
+   <label class="f">Repository</label><input class="t" id="repo" value="${esc(SY.repo||'nobutoito/quests-data')}">
+   <button class="btn w" style="margin-top:12px" onclick="connectSync()">Connect & sync</button>${SY.err?`<div class="sm" style="color:var(--bad);margin-top:8px">⚠️ ${esc(SY.err)}</div>`:''}`;
+  return`<h2>☁️ Sync across devices<span class="r">${syncIcon()}</span></h2>
+   <div class="kv"><span class="mut">Repository</span><b>${esc(SY.repo)}</b></div>
+   <div class="kv"><span class="mut">Status</span><b>${SST==='busy'?'Syncing…':SST==='pending'?'Saving soon…':SY.err?'<span style="color:var(--bad)">Error</span>':'Synced '+(SY.last?ago(SY.last):'')}</b></div>
+   ${SY.err?`<div class="sm" style="color:var(--bad);margin:4px 0">⚠️ ${esc(SY.err)}</div>`:''}
+   <div class="mut sm" style="margin:6px 0 10px">Syncs on open, ~2 s after every change, and every 2 min while open.</div>
+   <div style="display:flex;gap:8px"><button class="btn g" style="flex:1" onclick="sync()">Sync now</button><button class="btn g" style="flex:1" onclick="copyTok()">Copy token</button></div>
+   <button class="btn d w" style="margin-top:8px" onclick="if(confirm('Stop syncing on this device? Your quests stay here and in GitHub.')){SY={repo:SY.repo};saveSY();setSync();route()}">Disconnect this device</button>`}
+async function connectSync(){const t=$('#tok').value.trim(),r=$('#repo').value.trim().replace(/^https:\/\/github.com\//,'').replace(/\/$/,'');
+  if(!t)return toast('Paste the token first');SY={token:t,repo:r};
+  const g=await gh('GET','');if(g.st!==200){SY={repo:r,err:g.st===401?'That token was rejected':'Token can’t see '+r+' — pick it under “Repository access”'};saveSY();route();return}
+  saveSY();await sync();route();if(!SY.err)toast('☁️ Connected — quests synced')}
+function copyTok(){navigator.clipboard.writeText(SY.token).then(()=>toast('Token copied — paste it in the app on your other device'),()=>prompt('Copy this token',SY.token))}
+if(SY.token)setTimeout(sync,300);
+addEventListener('online',()=>sync());
+setInterval(()=>{if(document.visibilityState==='visible')sync()},120000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&pushT)sync()});
 
 /* ---------- utils ---------- */
 const $=s=>document.querySelector(s);
@@ -408,7 +493,7 @@ function goalCard(){const g=S.settings.goal,x=xpByDay()[dk()]||0,n=doneTasks().f
 function renderHome(){const R=ranked(),top=R.slice(0,3),M=['🥇','🥈','🥉'],cnt=[0,0,0,0,0];for(const t of R)cnt[quad(t)]++;
   const recent=doneTasks().sort((a,b)=>b.doneAt-a.doneAt).slice(0,3);
   const hr=new Date().getHours(),greet=hr<12?'Good morning':hr<18?'Good afternoon':'Good evening';
-  $('#app').innerHTML=`<div class="top"><h1>${greet} ⚔️</h1><button class="ib" onclick="go('#/loot')"><span class="coin">🪙 ${fmt(coins())}</span></button></div>
+  $('#app').innerHTML=`<div class="top"><h1>${greet} ⚔️</h1>${SY.token?`<button class="ib" id="syncb" title="Sync" onclick="go('#/settings')">${syncIcon()}</button>`:''}<button class="ib" onclick="go('#/loot')"><span class="coin">🪙 ${fmt(coins())}</span></button></div>
   ${heroCard()}${goalCard()}
   <div class="card"><div class="quick"><input class="t" id="qa" placeholder="New quest… e.g. Email Sarah the report" enterkeyhint="next" onkeydown="if(event.key==='Enter')editTask(null,this.value)"><button class="btn" onclick="editTask(null,$('#qa').value)">Add</button></div></div>
   <div class="sec">🎯 Recommended next<span>${R.length} active</span></div>
@@ -477,7 +562,7 @@ function saveTask(){const title=(F.title||'').trim();if(!title){toast('Give the 
   const pend=$('#fsub')&&$('#fsub').value.trim();if(pend)(F.subs??=[]).push({id:uid(),title:pend,done:false});
   const subs=(F.subs||[]).map(s=>({...s,title:(s.title||'').trim()})).filter(s=>s.title);
   const data={title,project:p,imp:!!F.imp,dur:F.dur,skill:F.skill||null,due:F.due||'',notes:F.notes||'',subs};
-  if(F.id){Object.assign(S.tasks.find(x=>x.id===F.id),data);toast('Quest updated')}
+  const ex=F.id&&S.tasks.find(x=>x.id===F.id);if(ex){Object.assign(ex,data);toast('Quest updated')}
   else{S.tasks.push({id:uid(),created:Date.now(),done:false,...data});const q=quad(data);toast(`Quest added → ${QUADS[q].e} ${QUADS[q].n}`)}
   save();closeSheet();route()}
 function delTask(){if(!confirm('Delete this quest?'))return;S.tasks=S.tasks.filter(x=>x.id!==F.id);save();closeSheet();route();toast('Quest deleted')}
@@ -516,7 +601,7 @@ function renderLoot(){const c=coins();
    <button class="btn g w" style="margin-top:10px" onclick="editReward()">＋ Add a reward</button></div>
   ${S.claims.length?`<div class="card"><h2>📦 Claimed</h2>${S.claims.slice().reverse().slice(0,20).map(c=>`<div class="kv sm"><span>${c.icon||'🎁'} ${esc(c.name)} <span class="mut">${new Date(c.at).toLocaleDateString('en-AU',{day:'numeric',month:'short'})}</span></span><span class="coin">−${fmt(c.cost)}</span></div>`).join('')}</div>`:''}`}
 function claim(id){const r=S.rewards.find(x=>x.id===id);if(!r||coins()<r.cost)return;if(!confirm(`Spend ${r.cost} gold on "${r.name}"?`))return;
-  S.claims.push({name:r.name,icon:r.icon,cost:r.cost,at:Date.now()});save();confetti(70);const neu=checkAch();route();
+  S.claims.push({id:uid(),name:r.name,icon:r.icon,cost:r.cost,at:Date.now()});save();confetti(70);const neu=checkAch();route();
   showUps([[r.icon,'Reward claimed: '+r.name,'Go enjoy it — guilt free.'],...neu.map(a=>[a[1],'Achievement: '+a[2],a[3]])])}
 function editReward(id){const r=id?S.rewards.find(x=>x.id===id):{icon:'🎁',name:'',cost:200};
   openSheet(`<div class="sh-head"><h2>${id?'Edit reward':'New reward'}</h2><button class="x" onclick="closeSheet()">✕</button></div><div class="sh-body">
@@ -530,6 +615,7 @@ function saveReward(id){const n=$('#rn').value.trim(),c=Math.max(1,+$('#rc').val
 /* ---------- SETTINGS ---------- */
 function renderSettings(){const projs=[...new Set([...S.projects,...S.tasks.map(t=>t.project).filter(Boolean)])];
   $('#app').innerHTML=`<div class="top"><h1>⚙️ Settings</h1></div>
+  <div class="card" id="synccard">${syncCard()}</div>
   <div class="card"><h2>🧙 Hero</h2><label class="f" style="margin-top:0">Hero name</label><input class="t" value="${esc(S.settings.name)}" onchange="S.settings.name=this.value.trim()||'Adventurer';save()">
    <label class="f">Daily XP goal</label><div class="chips">${[50,100,150,200,300,500].map(g=>`<button class="chip ${S.settings.goal===g?'on':''}" onclick="S.settings.goal=${g};save();route()">${g} XP</button>`).join('')}</div></div>
   <div class="card"><h2>🏗️ Projects</h2>${projs.length?projs.map(p=>{const n=S.tasks.filter(t=>t.project===p).length;return`<div class="kv"><span class="pj" style="--pc:${pcol(p)}">${esc(p)}</span><span><span class="mut sm">${n} quests</span>
