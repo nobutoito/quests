@@ -161,7 +161,19 @@ svg text{fill:var(--mut);font-size:10px}
 .sed:first-child{border-top:0}
 .sed input.t{padding:7px 10px}
 .sed .x{font-size:18px;padding:2px 6px}
-@media (max-width:600px) and (min-aspect-ratio:5/8){#app{padding-right:max(78px,env(safe-area-inset-right))}}
+@media (max-width:600px) and (min-aspect-ratio:5/8){#app{padding-right:max(78px,env(safe-area-inset-right))}
+ /* pop-up sheets: keep the top (title + ✕) below the status indicators and clear of the top-right corner */
+ body .sheet{max-height:calc(100dvh - env(safe-area-inset-top) - 56px)}
+ body .sh-head{padding-right:44px}}
+/* pop-up sheets never run up under the status bar on any phone */
+.sheet{max-height:min(92dvh,calc(100dvh - env(safe-area-inset-top) - 16px))}
+.sh-head .x{min-width:40px;min-height:40px}
+/* centre the + exactly: draw it with CSS instead of relying on the font's glyph position */
+.fab{display:grid;place-items:center;padding:0;font-size:0}
+.fab .plus{position:relative;width:24px;height:24px}
+.fab .plus:before,.fab .plus:after{content:"";position:absolute;left:50%;top:50%;background:currentColor;border-radius:2px;transform:translate(-50%,-50%)}
+.fab .plus:before{width:24px;height:3.5px}
+.fab .plus:after{width:3.5px;height:24px}
 </style>
 </head>
 <body>
@@ -172,7 +184,7 @@ svg text{fill:var(--mut);font-size:10px}
 <script>
 if(navigator.standalone||matchMedia('(display-mode: standalone)').matches)document.documentElement.classList.add('standalone');
 /* auto-update: home-screen apps keep a cached copy; compare with the live version.json and reload with a cache-busting URL */
-const BUILD='a5c8703df1';
+const BUILD='828f16b3ad';
 async function checkUpdate(manual){
   if(!/^https?:/.test(location.protocol)){if(manual)toast('Updates only work on the hosted app');return}
   try{
@@ -477,7 +489,7 @@ function route(){const h=location.hash.replace(/^#\/?/,'')||'home';const[r,a]=h.
   const tab=['quests','hero','loot','settings'].includes(r)?r:'home';
   $('#nav').innerHTML=[['home','🏰','Home'],['quests','📜','Quests'],['hero','⚔️','Hero'],['loot','🎁','Loot'],['settings','⚙️','Settings']].map(([k,i,t])=>`<a href="#/${k}" class="${k===tab?'on':''}"><span>${i}</span>${t}</a>`).join('')}
 window.addEventListener('hashchange',()=>{closeSheet();route();scrollTo(0,0)});
-const fab=`<button class="fab" onclick="editTask()" aria-label="New quest">+</button>`;
+const fab=`<button class="fab" onclick="editTask()" aria-label="New quest"><span class="plus"></span></button>`;
 
 /* ---------- HOME ---------- */
 function heroCard(){const xp=totalXP(),L=heroLvl(xp),T=titleFor(L.L),st=streak();
