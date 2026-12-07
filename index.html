@@ -183,7 +183,7 @@ svg text{fill:var(--mut);font-size:10px}
 <script>
 if(navigator.standalone||matchMedia('(display-mode: standalone)').matches)document.documentElement.classList.add('standalone');
 /* auto-update: home-screen apps keep a cached copy; compare with the live version.json and reload with a cache-busting URL */
-const BUILD='45e14de292';
+const BUILD='27ae7fde50';
 async function checkUpdate(manual){
   if(!/^https?:/.test(location.protocol)){if(manual)toast('Updates only work on the hosted app');return}
   try{
@@ -526,7 +526,11 @@ function renderQuests(){const projs=[...new Set([...S.projects,...S.tasks.map(t=
      ${L.slice(0,8).map(t=>`<div class="it" onclick="editTask('${t.id}')"><span>${esc(t.title)}</span>${(t.subs||[]).length?`<b class="xs" style="color:var(--ok)">${subProg(t).n}/${t.subs.length}</b>`:''}<b class="mut xs">${DM[t.dur][1].replace(/ (min|hours?|days?|weeks?)/,m=>m[1])}</b></div>`).join('')}${L.length>8?`<div class="mut xs" style="padding-top:4px">+${L.length-8} more</div>`:''}</div>`};
     body=`<div class="mxl"><span>⬅ Urgent / quick</span><span>Big / can wait ➡</span></div><div class="mx">${cell(1)}${cell(2)}${cell(3)}${cell(4)}</div>
     <div class="mut sm" style="margin-top:10px">Rows: <b>important</b> (top) vs not (bottom). A quest counts as urgent if it takes 2 hours or less, or is due within 2 days. Tap a quest to edit.</div>`}
-  else{const D=doneTasks().filter(filt).sort((a,b)=>b.doneAt-a.doneAt);body=D.length?D.slice(0,150).map(t=>taskRow(t,{when:1})).join(''):`<div class="card empty"><div>🏁</div>Completed quests will appear here.</div>`}
+  else{const D=doneTasks().filter(filt).sort((a,b)=>b.doneAt-a.doneAt).slice(0,150);
+   if(!D.length)body=`<div class="card empty"><div>🏁</div>Completed quests will appear here.</div>`;
+   else{const G=new Map();for(const t of D){const k=dk(new Date(t.doneAt));if(!G.has(k))G.set(k,[]);G.get(k).push(t)}
+     body=[...G].map(([k,L])=>{const n=daysBetween(dk(),k),lab=n===0?'Today':n===-1?'Yesterday':pd(k).toLocaleDateString('en-AU',{weekday:'long',day:'numeric',month:'long'}),xp=L.reduce((a,t)=>a+(t.xp||0),0);
+       return `<div class="sec">${lab}<span class="mut">${L.length} quest${L.length>1?'s':''} · +${xp} XP</span></div>`+L.map(t=>taskRow(t,{when:1})).join('')}).join('')}}
   $('#app').innerHTML=`<div class="top"><h1>📜 Quest log</h1></div>
   <div class="seg">${[['list','Priority list'],['matrix','Matrix'],['done','Completed']].map(([k,t])=>`<button class="${QV===k?'on':''}" onclick="QV='${k}';route()">${t}</button>`).join('')}</div>${chips}${body}${fab}`}
 
